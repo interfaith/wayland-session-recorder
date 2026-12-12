@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from wayland_rec.cli import parse_args, run_session
+from wayland_rec.firefox import kiosk_command, write_profile
 
 OUTPUT_DIR = Path.cwd() / "recordings"
 RECORD_LOCK = threading.Lock()
@@ -52,38 +53,14 @@ HTML_PAGE = """<!doctype html>
 </html>
 """
 
-PLAYER_FULLSCREEN_CSS = """
-@-moz-document domain("youtube.com") {
-  #masthead-container, ytd-watch-metadata, #secondary, #comments,
-  #related, ytd-watch-next-secondary-results-renderer { display: none !important; }
-  ytd-watch-flexy #columns, ytd-watch-flexy #primary,
-  #player-container, #player, #movie_player {
-    position: fixed !important; inset: 0 !important;
-    width: 100vw !important; height: 100vh !important;
-    max-width: none !important; max-height: none !important;
-    margin: 0 !important; padding: 0 !important; z-index: 9999 !important;
-  }
-  body { overflow: hidden !important; margin: 0 !important; }
-}
-"""
 
 
 def _run_recording_job(url: str, duration: float, out_path: Path) -> None:
     global STATUS
     try:
         with tempfile.TemporaryDirectory(prefix="wayland_rec_ff_") as prof:
-            Path(prof, "user.js").write_text(
-                'user_pref("media.autoplay.default", 0);\n'
-                'user_pref("media.autoplay.blocking_policy", 0);\n'
-                'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);\n'
-            )
-            # Kiosk mode hides the browser chrome but not the page chrome, so a
-            # YouTube watch page still has a masthead, metadata column and a
-            # video that occupies part of the viewport. Pin the player to the
-            # whole viewport so a capture is fullscreen without needing a click.
-            Path(prof, "chrome").mkdir(exist_ok=True)
-            Path(prof, "chrome", "userContent.css").write_text(PLAYER_FULLSCREEN_CSS)
-            cmd = f"firefox --no-remote --profile {prof} --kiosk {url}"
+            write_profile(prof)
+            cmd = kiosk_command(prof, url)
             args = parse_args([
                 "--cmd", cmd,
                 "--out", str(out_path),

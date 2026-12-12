@@ -4,11 +4,13 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from contextlib import ExitStack
 
 from wayland_rec.audio import virtual_audio_sink
+from wayland_rec.firefox import kiosk_command, write_profile
 from wayland_rec.compositor import headless_wayland_session
 from wayland_rec.recorder import record_session
 
@@ -20,8 +22,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--cmd",
-        required=True,
+        default=None,
         help="Command to execute inside the isolated Wayland/PipeWire session (e.g., 'weston-simple-egl').",
+    )
+    parser.add_argument(
+        "--url",
+        default=None,
+        help="Open a URL in a kiosk Firefox whose player fills the viewport "
+             "(implies --cmd). Shorthand for the fullscreen web capture setup.",
     )
     parser.add_argument(
         "--out",
@@ -52,7 +60,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=0.0,
         help="Optional fixed recording duration in seconds (0 = record until command exits or Ctrl+C).",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if not args.cmd and not args.url:
+        parser.error("one of --cmd or --url is required")
+    return args
 
 
 def run_session(args: argparse.Namespace) -> int:
@@ -68,6 +79,12 @@ def run_session(args: argparse.Namespace) -> int:
         signal.signal(signal.SIGTERM, _handle_sigint)
 
     with ExitStack() as stack:
+        if args.url:
+            prof = stack.enter_context(
+                tempfile.TemporaryDirectory(prefix="wayland_rec_ff_")
+            )
+            write_profile(prof)
+            args.cmd = kiosk_command(prof, args.url)
         audio = stack.enter_context(virtual_audio_sink(session_id))
         wl = stack.enter_context(
             headless_wayland_session(session_id, width=args.width, height=args.height)
